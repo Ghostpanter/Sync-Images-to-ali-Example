@@ -37,7 +37,8 @@ digest_from_json() {
 }
 
 version_from_ref() {
-  local ref="$1" t="${ref##*:}"
+  local ref="$1"
+  local t="${ref##*:}"
   [[ "$ref" != *:* ]] && { echo ""; return; }
   case "$t" in
     latest|stable|main|master|dev|nightly|edge) echo "" ;;
