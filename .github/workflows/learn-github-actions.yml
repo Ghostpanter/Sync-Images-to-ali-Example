@@ -31,7 +31,7 @@ jobs:
     outputs:
       shards: ${{ steps.split.outputs.shards }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: split
         env:
           SHARD_COUNT: ${{ github.event.inputs.shard_count || github.event.client_payload.shard_count || '3' }}
@@ -59,8 +59,8 @@ jobs:
         shard: ${{ fromJson(needs.plan.outputs.shards) }}
     name: shard-${{ matrix.shard }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v5
+      - uses: docker/login-action@v4
         with:
           registry: registry.cn-hangzhou.aliyuncs.com
           username: ${{ secrets.DOCKER_USERNAME }}
