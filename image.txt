@@ -35,5 +35,5 @@ ghcr.io/anduin2017/how-to-cook
 debian:stable-slim
 qmmusic/qm-music
 ghcr.io/jarvis2f/telegram-files:latest
-linuxserver/telegram:6.8.2
+linuxserver/telegram:latest
 didstopia/7dtd-server
