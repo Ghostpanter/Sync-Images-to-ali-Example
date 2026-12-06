@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../models/app_config.dart';
+import '../models/sync_progress.dart';
+import 'network_errors.dart';
 
 class GithubException implements Exception {
   GithubException(this.message, {this.statusCode});
@@ -18,6 +20,31 @@ class GithubService {
 
   final http.Client _client;
   static const _api = 'https://api.github.com';
+  static const _timeout = Duration(seconds: 25);
+
+  Future<http.Response> _send(
+    Future<http.Response> Function() request, {
+    Duration? timeout,
+    bool treatGatewayAsUnstable = true,
+  }) async {
+    final res = await withNetworkGuard(request, timeout: timeout ?? _timeout);
+    if (treatGatewayAsUnstable && isUnstableHttpStatus(res.statusCode)) {
+      throw const NetworkUnstableException();
+    }
+    return res;
+  }
+
+  Future<http.Response> _get(Uri uri, Map<String, String> headers, {Duration? timeout}) {
+    return _send(() => _client.get(uri, headers: headers), timeout: timeout);
+  }
+
+  Future<http.Response> _put(Uri uri, Map<String, String> headers, String body) {
+    return _send(() => _client.put(uri, headers: headers, body: body));
+  }
+
+  Future<http.Response> _post(Uri uri, Map<String, String> headers, String body) {
+    return _send(() => _client.post(uri, headers: headers, body: body));
+  }
 
   Map<String, String> _headers(AppConfig c, {bool json = true}) {
     if (!c.hasGithubAuth) {
@@ -36,7 +63,7 @@ class GithubService {
     final uri = Uri.parse(
       '$_api/repos/${c.githubFullRepo}/contents/image.txt?ref=${Uri.encodeComponent(c.githubBranch)}',
     );
-    final res = await _client.get(uri, headers: _headers(c));
+    final res = await _get(uri, _headers(c));
     if (res.statusCode == 404) {
       throw GithubException('仓库中找不到 image.txt', statusCode: 404);
     }
@@ -59,7 +86,7 @@ class GithubService {
     final uri = Uri.parse(
       '$_api/repos/${c.githubFullRepo}/contents/image.txt?ref=${Uri.encodeComponent(c.githubBranch)}',
     );
-    final res = await _client.get(uri, headers: _headers(c));
+    final res = await _get(uri, _headers(c));
     if (res.statusCode == 404) return null;
     if (res.statusCode != 200) {
       throw GithubException(
@@ -81,11 +108,7 @@ class GithubService {
       'sha': ?sha,
     };
     final uri = Uri.parse('$_api/repos/${c.githubFullRepo}/contents/image.txt');
-    final res = await _client.put(
-      uri,
-      headers: _headers(c),
-      body: jsonEncode(body),
-    );
+    final res = await _put(uri, _headers(c), jsonEncode(body));
     if (res.statusCode != 200 && res.statusCode != 201) {
       throw GithubException(
         '上传 image.txt 失败: HTTP ${res.statusCode} ${res.body}',
@@ -120,10 +143,10 @@ class GithubService {
     final uri = Uri.parse(
       '$_api/repos/${c.githubFullRepo}/actions/workflows/${c.githubWorkflow}/dispatches',
     );
-    final res = await _client.post(
+    final res = await _post(
       uri,
-      headers: _headers(c),
-      body: jsonEncode({
+      _headers(c),
+      jsonEncode({
         'ref': c.githubBranch,
         'inputs': inputs,
       }),
@@ -165,7 +188,7 @@ class GithubService {
     final uri = Uri.parse(
       '$_api/repos/${c.githubFullRepo}/actions/workflows/${c.githubWorkflow}/runs?per_page=$perPage&branch=${Uri.encodeComponent(c.githubBranch)}',
     );
-    final res = await _client.get(uri, headers: _headers(c));
+    final res = await _get(uri, _headers(c));
     if (res.statusCode != 200) {
       throw GithubException(
         '获取运行记录失败: HTTP ${res.statusCode}',
@@ -185,6 +208,129 @@ class GithubService {
         displayTitle: m['display_title'] as String? ?? m['name'] as String? ?? '',
       );
     }).toList();
+  }
+
+  WorkflowRunSummary? pickRunStartedAfter(
+    List<WorkflowRunSummary> runs,
+    DateTime started, {
+    Duration slack = const Duration(seconds: 30),
+  }) {
+    final cutoff = started.subtract(slack);
+    final fresh = runs.where((r) {
+      final t = DateTime.tryParse(r.createdAt);
+      if (t == null) return false;
+      return t.toUtc().isAfter(cutoff.toUtc()) || t.toUtc().isAtSameMomentAs(cutoff.toUtc());
+    }).toList();
+    if (fresh.isEmpty) return null;
+    fresh.sort((a, b) => b.id.compareTo(a.id));
+    return fresh.first;
+  }
+
+  Future<WorkflowRunSummary> getRun(AppConfig c, int runId) async {
+    final uri = Uri.parse('$_api/repos/${c.githubFullRepo}/actions/runs/$runId');
+    final res = await _get(uri, _headers(c));
+    if (res.statusCode != 200) {
+      throw GithubException(
+        '获取运行详情失败: HTTP ${res.statusCode}',
+        statusCode: res.statusCode,
+      );
+    }
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    return WorkflowRunSummary(
+      id: m['id'] as int,
+      status: m['status'] as String? ?? '',
+      conclusion: m['conclusion'] as String?,
+      htmlUrl: m['html_url'] as String? ?? c.actionsUrl,
+      createdAt: m['created_at'] as String? ?? '',
+      displayTitle: m['display_title'] as String? ?? m['name'] as String? ?? '',
+    );
+  }
+
+  Future<List<WorkflowJob>> listJobs(AppConfig c, int runId) async {
+    final uri = Uri.parse(
+      '$_api/repos/${c.githubFullRepo}/actions/runs/$runId/jobs?per_page=50',
+    );
+    final res = await _get(uri, _headers(c));
+    if (res.statusCode != 200) {
+      throw GithubException(
+        '获取任务列表失败: HTTP ${res.statusCode}',
+        statusCode: res.statusCode,
+      );
+    }
+    final map = jsonDecode(res.body) as Map<String, dynamic>;
+    final jobs = (map['jobs'] as List<dynamic>? ?? const []);
+    return jobs.map((e) {
+      final m = e as Map<String, dynamic>;
+      return WorkflowJob(
+        id: m['id'] as int,
+        name: m['name'] as String? ?? '',
+        status: m['status'] as String? ?? '',
+        conclusion: m['conclusion'] as String?,
+        htmlUrl: m['html_url'] as String? ?? '',
+      );
+    }).toList();
+  }
+
+  /// Job logs (may be empty while the job is still starting).
+  Future<String?> fetchJobLogs(AppConfig c, int jobId) async {
+    final uri = Uri.parse(
+      '$_api/repos/${c.githubFullRepo}/actions/jobs/$jobId/logs',
+    );
+    try {
+      final res = await _send(
+        () => _client.get(uri, headers: _headers(c, json: false)),
+        timeout: const Duration(seconds: 40),
+        treatGatewayAsUnstable: false,
+      );
+      if (res.statusCode == 404 || res.statusCode == 403) return null;
+      if (isUnstableHttpStatus(res.statusCode)) {
+        throw const NetworkUnstableException();
+      }
+      if (res.statusCode != 200) return null;
+      return res.body;
+    } on NetworkUnstableException {
+      rethrow;
+    } catch (e) {
+      if (isUnstableNetwork(e)) throw const NetworkUnstableException();
+      return null;
+    }
+  }
+
+  Future<SyncLogParseResult?> collectRunLogs(AppConfig c, List<WorkflowJob> jobs) async {
+    final buf = StringBuffer();
+    var any = false;
+    for (final job in jobs) {
+      final logs = await fetchJobLogs(c, job.id);
+      if (logs == null || logs.trim().isEmpty) continue;
+      any = true;
+      buf.writeln(logs);
+    }
+    if (!any) return null;
+    return SyncLogParser.parse(buf.toString());
+  }
+}
+
+class WorkflowJob {
+  WorkflowJob({
+    required this.id,
+    required this.name,
+    required this.status,
+    required this.conclusion,
+    required this.htmlUrl,
+  });
+
+  final int id;
+  final String name;
+  final String status;
+  final String? conclusion;
+  final String htmlUrl;
+
+  bool get isCompleted => status == 'completed';
+  bool get isRunning => status == 'in_progress' || status == 'queued' || status == 'waiting' || status == 'pending' || status == 'requested';
+
+  String get label {
+    if (status == 'completed') return conclusion ?? status;
+    return status;
   }
 }
 
@@ -211,4 +357,11 @@ class WorkflowRunSummary {
     }
     return status;
   }
+
+  bool get isCompleted => status == 'completed';
+
+  bool get isSuccess => isCompleted && conclusion == 'success';
+
+  bool get isFailure =>
+      isCompleted && conclusion != null && conclusion != 'success' && conclusion != 'cancelled';
 }

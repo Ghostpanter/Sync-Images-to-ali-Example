@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_state.dart';
-import '../services/registry_service.dart';
+import '../services/network_errors.dart';
+import '../widgets/layout.dart';
 
 class AcrScreen extends StatefulWidget {
   const AcrScreen({super.key});
@@ -48,7 +49,7 @@ class _AcrScreenState extends State<AcrScreen> {
         _info = '已加载 ${tags.length} 个 tag';
       });
     } catch (e) {
-      setState(() => _error = e is RegistryException ? e.message : e.toString());
+      setState(() => _error = userFacingError(e));
     } finally {
       setState(() => _loading = false);
     }
@@ -93,7 +94,7 @@ class _AcrScreenState extends State<AcrScreen> {
       await _load();
     } catch (e) {
       setState(() {
-        _error = e is RegistryException ? e.message : e.toString();
+        _error = userFacingError(e);
         _loading = false;
       });
     }
@@ -110,16 +111,39 @@ class _AcrScreenState extends State<AcrScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: AppLayout.of(context).pageInsets,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   '${state.config.acrRegistry}/${state.config.acrNamespace}/…',
                   style: Theme.of(context).textTheme.bodySmall,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 8),
-                Row(
+                AppLayout.of(context).width < 360
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: _repo,
+                            decoration: const InputDecoration(
+                              labelText: 'ACR 仓库名（不含 namespace）',
+                              hintText: 'nginx',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onSubmitted: (_) => _load(),
+                          ),
+                          const SizedBox(height: 8),
+                          FilledButton(
+                            onPressed: _loading ? null : _load,
+                            child: const Text('列出 Tag'),
+                          ),
+                        ],
+                      )
+                    : Row(
                   children: [
                     Expanded(
                       child: TextField(
@@ -145,7 +169,7 @@ class _AcrScreenState extends State<AcrScreen> {
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
-                    children: suggestions.take(12).map((name) {
+                    children: suggestions.take(AppLayout.of(context).chipWrapLimit).map((name) {
                       return ActionChip(
                         label: Text(name),
                         onPressed: () {

@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../models/sync_progress.dart';
 import '../services/app_state.dart';
+import '../widgets/layout.dart';
+import '../widgets/sync_progress_card.dart';
 
 class SyncScreen extends StatelessWidget {
   const SyncScreen({super.key});
@@ -10,6 +13,7 @@ class SyncScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final layout = AppLayout.of(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('同步'),
@@ -22,8 +26,15 @@ class SyncScreen extends StatelessWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: layout.pageInsets,
         children: [
+          if (state.progress.active || state.progress.step != SyncStep.idle) ...[
+            SyncProgressCard(
+              progress: state.progress,
+              onDismiss: state.dismissProgress,
+            ),
+            const SizedBox(height: 12),
+          ],
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),

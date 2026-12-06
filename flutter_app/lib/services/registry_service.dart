@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../models/app_config.dart';
+import 'network_errors.dart';
 
 class RegistryException implements Exception {
   RegistryException(this.message, {this.statusCode});
@@ -17,6 +18,31 @@ class RegistryService {
   RegistryService({http.Client? client}) : _client = client ?? http.Client();
 
   final http.Client _client;
+  static const _timeout = Duration(seconds: 25);
+
+  Future<http.Response> _send(
+    Future<http.Response> Function() request, {
+    Duration? timeout,
+    bool treatGatewayAsUnstable = true,
+  }) async {
+    final res = await withNetworkGuard(request, timeout: timeout ?? _timeout);
+    if (treatGatewayAsUnstable && isUnstableHttpStatus(res.statusCode)) {
+      throw const NetworkUnstableException();
+    }
+    return res;
+  }
+
+  Future<http.Response> _httpGet(Uri uri, {Map<String, String>? headers}) {
+    return _client.get(uri, headers: headers);
+  }
+
+  Future<http.Response> _httpPost(Uri uri, {Map<String, String>? headers, Object? body}) {
+    return _client.post(uri, headers: headers, body: body);
+  }
+
+  Future<http.Response> _httpDelete(Uri uri, {Map<String, String>? headers}) {
+    return _client.delete(uri, headers: headers);
+  }
 
   /// Parse user input like `nginx`, `library/nginx`, `nginx:latest`,
   /// `ghcr.io/org/name`, `registry.cn-hangzhou.aliyuncs.com/ns/name:tag`.
@@ -118,14 +144,14 @@ class RegistryService {
     }
 
     final uri = Uri.https(ref.registry, '/v2/${ref.repository}/manifests/$reference');
-    final res = await _client.delete(uri, headers: {
+    final res = await _send(() => _httpDelete(uri, headers: {
       'Authorization': 'Bearer $token',
       'Accept': 'application/vnd.docker.distribution.manifest.v2+json, '
           'application/vnd.oci.image.manifest.v1+json, '
           'application/vnd.docker.distribution.manifest.list.v2+json, '
           'application/vnd.oci.image.index.v1+json',
       'User-Agent': 'sync-images-ali-flutter',
-    });
+    }));
     if (res.statusCode != 202 && res.statusCode != 200 && res.statusCode != 204) {
       throw RegistryException(
         '删除失败: HTTP ${res.statusCode} ${res.body}',
@@ -161,7 +187,7 @@ class RegistryService {
 
     var pages = 0;
     while (pages < 20) {
-      final res = await _client.get(url, headers: headers);
+      final res = await _send(() => _httpGet(url, headers: headers));
       if (res.statusCode != 200) {
         // Fall back to registry-1.docker.io v2.
         return _listRegistryV2Tags(
@@ -188,14 +214,14 @@ class RegistryService {
   }
 
   Future<String?> _dockerHubLogin(String user, String pass) async {
-    final res = await _client.post(
+    final res = await _send(() => _httpPost(
       Uri.parse('https://hub.docker.com/v2/users/login/'),
       headers: {
         'Content-Type': 'application/json',
         'User-Agent': 'sync-images-ali-flutter',
       },
       body: jsonEncode({'username': user, 'password': pass}),
-    );
+    ));
     if (res.statusCode != 200) return null;
     final map = jsonDecode(res.body) as Map<String, dynamic>;
     return map['token'] as String?;
@@ -214,21 +240,21 @@ class RegistryService {
       actions: const ['pull'],
     );
     final uri = Uri.https(ref.registry, '/v2/${ref.repository}/tags/list');
-    var res = await _client.get(uri, headers: {
+    var res = await _send(() => _httpGet(uri, headers: {
       if (token != null) 'Authorization': 'Bearer $token',
       'Accept': 'application/json',
       'User-Agent': 'sync-images-ali-flutter',
-    });
+    }));
     // Some ACR setups accept HTTP Basic on the registry endpoints.
     if (res.statusCode == 401 && forceAcr && config.hasAcrAuth) {
       final basic = base64.encode(
         utf8.encode('${config.acrUsername}:${config.acrPassword}'),
       );
-      res = await _client.get(uri, headers: {
+      res = await _send(() => _httpGet(uri, headers: {
         'Authorization': 'Basic $basic',
         'Accept': 'application/json',
         'User-Agent': 'sync-images-ali-flutter',
-      });
+      }));
     }
     if (res.statusCode != 200) {
       throw RegistryException(
@@ -252,12 +278,12 @@ class RegistryService {
     required String token,
   }) async {
     final uri = Uri.https(registry, '/v2/$repository/manifests/$reference');
-    final res = await _client.get(uri, headers: {
+    final res = await _send(() => _httpGet(uri, headers: {
       'Authorization': 'Bearer $token',
       'Accept':
           'application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json',
       'User-Agent': 'sync-images-ali-flutter',
-    });
+    }));
     if (res.statusCode != 200) return null;
     return res.headers['docker-content-digest'] ??
         res.headers['Docker-Content-Digest'];
@@ -271,10 +297,10 @@ class RegistryService {
     List<String> actions = const ['pull'],
   }) async {
     // Probe unauthorized to learn auth realm, or build known endpoints.
-    final probe = await _client.get(
+    final probe = await _send(() => _httpGet(
       Uri.https(registry, '/v2/$repository/tags/list'),
       headers: {'User-Agent': 'sync-images-ali-flutter'},
-    );
+    ));
     if (probe.statusCode == 200) {
       return null; // public, no token needed
     }
@@ -323,7 +349,7 @@ class RegistryService {
         'Authorization':
             'Basic ${base64.encode(utf8.encode('$user:$pass'))}',
     };
-    final res = await _client.get(authUri, headers: headers);
+    final res = await _send(() => _httpGet(authUri, headers: headers));
     if (res.statusCode != 200) {
       throw RegistryException(
         '获取 registry token 失败: HTTP ${res.statusCode} ${res.body}',

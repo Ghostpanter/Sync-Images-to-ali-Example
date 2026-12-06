@@ -8,6 +8,8 @@ import 'screens/more_screen.dart';
 import 'screens/sync_screen.dart';
 import 'screens/tags_screen.dart';
 import 'services/app_state.dart';
+import 'widgets/layout.dart';
+import 'widgets/sync_progress_card.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,6 +40,24 @@ class SyncImagesApp extends StatelessWidget {
           ),
           useMaterial3: true,
         ),
+        builder: (context, child) {
+          final layout = AppLayout.of(context);
+          return Theme(
+            data: Theme.of(context).copyWith(
+              visualDensity: layout.isCompact
+                  ? VisualDensity.compact
+                  : VisualDensity.standard,
+              appBarTheme: AppBarTheme(
+                toolbarHeight: layout.isCompact ? 48 : 56,
+                titleTextStyle: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ),
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
         home: const HomeShell(),
       ),
     );
@@ -53,12 +73,11 @@ class HomeShell extends StatefulWidget {
 
 class HomeShellState extends State<HomeShell> {
   int index = 0;
-  bool get isWide => MediaQuery.sizeOf(context).width >= 900;
 
   void go(int i) => setState(() => index = i);
 
   void openConfig() {
-    if (isWide) {
+    if (AppLayout.of(context).useRail) {
       go(5);
     } else {
       Navigator.of(context).push(
@@ -68,7 +87,7 @@ class HomeShellState extends State<HomeShell> {
   }
 
   void openAcr() {
-    if (isWide) {
+    if (AppLayout.of(context).useRail) {
       go(4);
     } else {
       Navigator.of(context).push(
@@ -96,14 +115,24 @@ class HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    if (isWide) {
+    final layout = AppLayout.of(context);
+    final state = context.watch<AppState>();
+    final bar = SyncProgressBar(
+      progress: state.progress,
+      onTap: () => go(2),
+    );
+
+    if (layout.useRail) {
+      final i = index.clamp(0, _railPages.length - 1);
       return Scaffold(
         body: Row(
           children: [
             NavigationRail(
-              selectedIndex: index.clamp(0, _railPages.length - 1),
+              selectedIndex: i,
               onDestinationSelected: go,
-              labelType: NavigationRailLabelType.all,
+              labelType: layout.isMedium
+                  ? NavigationRailLabelType.selected
+                  : NavigationRailLabelType.all,
               destinations: const [
                 NavigationRailDestination(
                   icon: Icon(Icons.home_outlined),
@@ -138,7 +167,14 @@ class HomeShellState extends State<HomeShell> {
               ],
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: _railPages[index.clamp(0, _railPages.length - 1)]),
+            Expanded(
+              child: Column(
+                children: [
+                  bar,
+                  Expanded(child: _railPages[i]),
+                ],
+              ),
+            ),
           ],
         ),
       );
@@ -146,10 +182,19 @@ class HomeShellState extends State<HomeShell> {
 
     final phoneIndex = index.clamp(0, _phonePages.length - 1);
     return Scaffold(
-      body: _phonePages[phoneIndex],
+      body: Column(
+        children: [
+          bar,
+          Expanded(child: _phonePages[phoneIndex]),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: phoneIndex,
         onDestinationSelected: go,
+        height: layout.width < 360 ? 64 : 72,
+        labelBehavior: layout.width < 360
+            ? NavigationDestinationLabelBehavior.onlyShowSelected
+            : NavigationDestinationLabelBehavior.alwaysShow,
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
@@ -192,6 +237,7 @@ class HomeDashboard extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final shell = _shell(context);
+    final layout = AppLayout.of(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -205,17 +251,35 @@ class HomeDashboard extends StatelessWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: layout.pageInsets,
         children: [
           Text(
             '把 Docker 镜像同步到阿里云 ACR',
-            style: Theme.of(context).textTheme.headlineSmall,
+            style: layout.isCompact
+                ? Theme.of(context).textTheme.titleLarge
+                : Theme.of(context).textTheme.headlineSmall,
           ),
           const SizedBox(height: 8),
           Text(
             '流程与仓库 scripts/client.sh 一致：本机维护 image.txt → 上传/触发 GitHub Actions → skopeo 增量拷到 ACR。',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
+          if (state.errorMessage != null) ...[
+            const SizedBox(height: 12),
+            Material(
+              color: Theme.of(context).colorScheme.errorContainer,
+              borderRadius: BorderRadius.circular(8),
+              child: ListTile(
+                dense: layout.isCompact,
+                leading: const Icon(Icons.wifi_off),
+                title: Text(state.errorMessage!),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: state.clearError,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,
@@ -254,10 +318,10 @@ class HomeDashboard extends StatelessWidget {
           GridView.count(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: MediaQuery.sizeOf(context).width > 600 ? 3 : 2,
+            crossAxisCount: layout.dashboardColumns,
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
-            childAspectRatio: 1.6,
+            childAspectRatio: layout.dashboardAspect,
             children: [
               _actionCard(
                 context,
@@ -293,14 +357,16 @@ class HomeDashboard extends StatelessWidget {
           if (!state.config.hasGithubAuth)
             Card(
               color: Theme.of(context).colorScheme.tertiaryContainer,
-              child: const ListTile(
-                leading: Icon(Icons.key),
-                title: Text('尚未配置 GitHub Token'),
-                subtitle: Text('同步、上传列表需要带 repo + workflow 权限的 PAT。'),
+              child: ListTile(
+                dense: layout.isCompact,
+                leading: const Icon(Icons.key),
+                title: const Text('尚未配置 GitHub Token'),
+                subtitle: const Text('同步、上传列表需要带 repo + workflow 权限的 PAT。'),
               ),
             ),
           ListTile(
             contentPadding: EdgeInsets.zero,
+            dense: layout.isCompact,
             title: const Text('目标 ACR'),
             subtitle: Text(
               '${state.config.acrRegistry}/${state.config.acrNamespace}',
@@ -308,6 +374,7 @@ class HomeDashboard extends StatelessWidget {
           ),
           ListTile(
             contentPadding: EdgeInsets.zero,
+            dense: layout.isCompact,
             title: const Text('GitHub 仓库'),
             subtitle: Text(state.config.githubFullRepo),
           ),
@@ -334,11 +401,17 @@ class HomeDashboard extends StatelessWidget {
             children: [
               Icon(icon, color: Theme.of(context).colorScheme.primary),
               const Spacer(),
-              Text(title, style: Theme.of(context).textTheme.titleSmall),
+              Text(
+                title,
+                style: Theme.of(context).textTheme.titleSmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               Text(
                 subtitle,
                 style: Theme.of(context).textTheme.bodySmall,
                 maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),

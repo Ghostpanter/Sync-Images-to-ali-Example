@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../models/app_config.dart';
 import '../services/app_state.dart';
+import '../widgets/layout.dart';
 
 class ConfigScreen extends StatefulWidget {
   const ConfigScreen({super.key});
@@ -103,7 +104,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: AppLayout.of(context).pageInsets,
         children: [
           _section('GitHub（触发同步，对齐 scripts/client.sh）'),
           _field(_owner, 'Owner', hint: 'Ghostpanter'),
@@ -139,16 +140,23 @@ class _ConfigScreenState extends State<ConfigScreen> {
           ),
           const SizedBox(height: 16),
           _section('同步参数（传给 Action inputs）'),
-          Row(children: [
-            Expanded(child: _field(_os, 'OS', hint: 'linux')),
-            const SizedBox(width: 12),
-            Expanded(child: _field(_arch, 'Arch', hint: 'amd64')),
-          ]),
-          Row(children: [
-            Expanded(child: _field(_shard, '分片数', hint: '3')),
-            const SizedBox(width: 12),
-            Expanded(child: _field(_jobs, '每片并发', hint: '3')),
-          ]),
+          if (AppLayout.of(context).width < 360) ...[
+            _field(_os, 'OS', hint: 'linux'),
+            _field(_arch, 'Arch', hint: 'amd64'),
+            _field(_shard, '分片数', hint: '3'),
+            _field(_jobs, '每片并发', hint: '3'),
+          ] else ...[
+            Row(children: [
+              Expanded(child: _field(_os, 'OS', hint: 'linux')),
+              const SizedBox(width: 12),
+              Expanded(child: _field(_arch, 'Arch', hint: 'amd64')),
+            ]),
+            Row(children: [
+              Expanded(child: _field(_shard, '分片数', hint: '3')),
+              const SizedBox(width: 12),
+              Expanded(child: _field(_jobs, '每片并发', hint: '3')),
+            ]),
+          ],
           const SizedBox(height: 8),
           Text(
             '凭证只保存在本机（SharedPreferences），不会写入仓库。同步本身仍在 GitHub Actions 里用仓库 Secrets（DOCKER_USERNAME / DOCKER_PASSWORD）登录 ACR。',

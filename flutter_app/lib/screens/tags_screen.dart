@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_state.dart';
-import '../services/registry_service.dart';
+import '../services/network_errors.dart';
+import '../widgets/layout.dart';
 
 class TagsScreen extends StatefulWidget {
   const TagsScreen({super.key});
@@ -33,7 +34,7 @@ class _TagsScreenState extends State<TagsScreen> {
       final tags = await context.read<AppState>().queryTags(_image.text.trim());
       setState(() => _tags = tags);
     } catch (e) {
-      setState(() => _error = e is RegistryException ? e.message : e.toString());
+      setState(() => _error = userFacingError(e));
     } finally {
       setState(() => _loading = false);
     }
@@ -46,8 +47,29 @@ class _TagsScreenState extends State<TagsScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
+            padding: AppLayout.of(context).pageInsets,
+            child: AppLayout.of(context).width < 360
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: _image,
+                        decoration: const InputDecoration(
+                          labelText: '镜像',
+                          hintText: 'nginx / library/nginx / ghcr.io/org/name',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onSubmitted: (_) => _query(),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton(
+                        onPressed: _loading ? null : _query,
+                        child: const Text('查询'),
+                      ),
+                    ],
+                  )
+                : Row(
               children: [
                 Expanded(
                   child: TextField(

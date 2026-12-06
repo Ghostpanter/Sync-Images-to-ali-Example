@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/app_config.dart';
+import '../models/sync_progress.dart';
 import '../services/app_state.dart';
+import '../widgets/layout.dart';
+import '../widgets/sync_progress_card.dart';
 
 class ImagesScreen extends StatefulWidget {
   const ImagesScreen({super.key});
@@ -70,6 +73,7 @@ class _ImagesScreenState extends State<ImagesScreen> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final layout = AppLayout.of(context);
     return Scaffold(
       appBar: AppBar(
         title: Text('镜像列表（${state.images.length}）'),
@@ -134,6 +138,14 @@ class _ImagesScreenState extends State<ImagesScreen> {
                 ),
               ),
             ),
+          if (state.progress.active || state.progress.step != SyncStep.idle)
+            Padding(
+              padding: layout.pageInsets.copyWith(top: 4, bottom: 4),
+              child: SyncProgressCard(
+                progress: state.progress,
+                onDismiss: state.dismissProgress,
+              ),
+            ),
           Expanded(
             child: _editing
                 ? Padding(
@@ -160,10 +172,15 @@ class _ImagesScreenState extends State<ImagesScreen> {
                           final line = state.images[i];
                           final selected = state.selectedIndexes.contains(i);
                           return CheckboxListTile(
+                            dense: layout.isCompact,
                             value: selected,
                             onChanged: (_) => state.toggleSelect(i),
-                            title: Text(line.source),
-                            subtitle: Text('→ ACR ${state.config.acrNamespace}/${line.displayDest}'),
+                            title: Text(line.source, maxLines: 2, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(
+                              '→ ACR ${state.config.acrNamespace}/${line.displayDest}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                             secondary: IconButton(
                               tooltip: '仅同步此项',
                               icon: const Icon(Icons.sync),
@@ -178,18 +195,26 @@ class _ImagesScreenState extends State<ImagesScreen> {
           if (!_editing && state.images.isNotEmpty)
             SafeArea(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Row(
+                padding: EdgeInsets.fromLTRB(layout.isCompact ? 8 : 12, 0, layout.isCompact ? 8 : 12, 8),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
                   children: [
-                    TextButton(
-                      onPressed: state.selectAll,
-                      child: const Text('全选'),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          onPressed: state.selectAll,
+                          child: const Text('全选'),
+                        ),
+                        TextButton(
+                          onPressed: state.clearSelection,
+                          child: const Text('清除'),
+                        ),
+                      ],
                     ),
-                    TextButton(
-                      onPressed: state.clearSelection,
-                      child: const Text('清除'),
-                    ),
-                    const Spacer(),
                     FilledButton.tonalIcon(
                       onPressed: state.loading || state.selectedIndexes.isEmpty
                           ? null
