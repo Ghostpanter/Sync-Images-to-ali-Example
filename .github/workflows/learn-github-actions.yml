@@ -22,6 +22,10 @@ on:
         description: "Concurrent copies inside one shard"
         default: "3"
         required: false
+      image_line:
+        description: "Optional single image line (source [dest]). When set, only this line is synced."
+        default: ""
+        required: false
   repository_dispatch:
     types: [sync-images]
 
@@ -35,15 +39,21 @@ jobs:
       - id: split
         env:
           SHARD_COUNT: ${{ github.event.inputs.shard_count || github.event.client_payload.shard_count || '3' }}
+          IMAGE_LINE: ${{ github.event.inputs.image_line || github.event.client_payload.image_line || '' }}
         run: |
           python3 <<'PY'
           import json, os, pathlib
-          n = 0
-          for raw in pathlib.Path("image.txt").read_text(encoding="utf-8").splitlines():
-              if raw.split("#", 1)[0].strip():
-                  n += 1
-          count = max(1, min(int(os.environ.get("SHARD_COUNT", "3")), n or 1))
-          print(f"images={n} shards={count}")
+          line = (os.environ.get("IMAGE_LINE") or "").strip()
+          if line:
+              count = 1
+              n = 1
+          else:
+              n = 0
+              for raw in pathlib.Path("image.txt").read_text(encoding="utf-8").splitlines():
+                  if raw.split("#", 1)[0].strip():
+                      n += 1
+              count = max(1, min(int(os.environ.get("SHARD_COUNT", "3")), n or 1))
+          print(f"images={n} shards={count} single={bool(line)}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
               f.write("shards=" + json.dumps(list(range(count))) + "\n")
           PY
@@ -76,4 +86,5 @@ jobs:
           SHARD_ID: ${{ matrix.shard }}
           SHARD_COUNT: ${{ github.event.inputs.shard_count || github.event.client_payload.shard_count || '3' }}
           PARALLEL: ${{ github.event.inputs.jobs_per_shard || github.event.client_payload.jobs_per_shard || '3' }}
+          IMAGE_LINE: ${{ github.event.inputs.image_line || github.event.client_payload.image_line || '' }}
         run: bash scripts/sync-all.sh
