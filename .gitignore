@@ -1,0 +1,33 @@
+# Flutter
+flutter_app/.dart_tool/
+flutter_app/.flutter-plugins
+flutter_app/.flutter-plugins-dependencies
+flutter_app/.packages
+flutter_app/.pub-cache/
+flutter_app/.pub/
+flutter_app/build/
+flutter_app/.idea/
+flutter_app/*.iml
+flutter_app/android/.gradle/
+flutter_app/android/local.properties
+flutter_app/android/app/debug/
+flutter_app/android/app/profile/
+flutter_app/android/app/release/
+flutter_app/android/**/captures/
+flutter_app/android/**/GeneratedPluginRegistrant.java
+flutter_app/android/key.properties
+flutter_app/**/*.jks
+flutter_app/**/*.keystore
+flutter_app/linux/flutter/ephemeral/
+flutter_app/windows/flutter/ephemeral/
+flutter_app/.metadata
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Built APKs (keep locally / attach to releases)
+artifacts/
+flutter_app/artifacts/
